@@ -101,6 +101,7 @@ pub struct OptionsDialogState {
     folder_picker_open: Arc<AtomicBool>,
     pending_watermark_pick: Arc<Mutex<Option<PathBuf>>>,
     watermark_picker_open: Arc<AtomicBool>,
+    orig_audio_sel: (Option<String>, Option<String>),
 }
 
 impl Default for OptionsDialogState {
@@ -116,6 +117,7 @@ impl Default for OptionsDialogState {
             folder_picker_open: Arc::new(AtomicBool::new(false)),
             pending_watermark_pick: Arc::new(Mutex::new(None)),
             watermark_picker_open: Arc::new(AtomicBool::new(false)),
+            orig_audio_sel: (None, None),
         }
     }
 }
@@ -123,6 +125,10 @@ impl Default for OptionsDialogState {
 impl OptionsDialogState {
     pub fn open_with(&mut self, current_cfg: &AppConfig, cat: OptionsCategory) {
         self.draft = current_cfg.clone();
+        self.orig_audio_sel = (
+            current_cfg.selected_speaker_id.clone(),
+            current_cfg.selected_mic_id.clone(),
+        );
         self.category = cat;
         self.capturing_hotkey = None;
         self.open = true;
@@ -140,6 +146,9 @@ impl OptionsDialogState {
         state: &Arc<AppState>,
     ) -> (bool, bool, bool) {
         let th = self.draft.language == UiLanguage::Thai;
+        if self.category == OptionsCategory::Sound {
+            vp_ctx.request_repaint_after(std::time::Duration::from_millis(50));
+        }
         let mut clicked_ok = false;
         let mut clicked_cancel = false;
         let mut clicked_reset = false;
@@ -368,6 +377,12 @@ impl OptionsDialogState {
                 self.open = false;
                 self.capturing_hotkey = None;
             } else if clicked_cancel {
+                {
+                    let mut c = state.config.lock().unwrap();
+                    c.selected_speaker_id = self.orig_audio_sel.0.clone();
+                    c.selected_mic_id = self.orig_audio_sel.1.clone();
+                }
+                state.notify_audio_config_changed();
                 self.open = false;
                 self.capturing_hotkey = None;
             }
@@ -927,11 +942,15 @@ impl OptionsDialogState {
                 ui.add_space(6.0);
                 draw_vu_meter(
                     ui,
-                    if self.draft.record_system_audio { sys_peak } else { 0.0 },
+                    if self.draft.record_system_audio {
+                        crate::ui::vu_meter_level(sys_peak, self.draft.system_volume)
+                    } else {
+                        0.0
+                    },
                     95.0,
                 );
                 ui.add(
-                    egui::Slider::new(&mut self.draft.system_volume, 0.0..=1.5)
+                    egui::Slider::new(&mut self.draft.system_volume, 0.0..=2.0)
                         .show_value(false),
                 );
                 ui.label(format!("{:.0}%", self.draft.system_volume * 100.0));
@@ -969,11 +988,15 @@ impl OptionsDialogState {
                 ui.add_space(6.0);
                 draw_vu_meter(
                     ui,
-                    if self.draft.record_mic_audio { mic_peak } else { 0.0 },
+                    if self.draft.record_mic_audio {
+                        crate::ui::vu_meter_level(mic_peak, self.draft.mic_volume)
+                    } else {
+                        0.0
+                    },
                     95.0,
                 );
                 ui.add(
-                    egui::Slider::new(&mut self.draft.mic_volume, 0.0..=1.5).show_value(false),
+                    egui::Slider::new(&mut self.draft.mic_volume, 0.0..=4.0).show_value(false),
                 );
                 ui.label(format!("{:.0}%", self.draft.mic_volume * 100.0));
             });
@@ -999,6 +1022,23 @@ impl OptionsDialogState {
                 );
             }
         });
+
+        // Live-preview selected speaker/microphone while Options -> Sound is open
+        let sel_changed = {
+            let mut c = state.config.lock().unwrap();
+            if c.selected_speaker_id != self.draft.selected_speaker_id
+                || c.selected_mic_id != self.draft.selected_mic_id
+            {
+                c.selected_speaker_id = self.draft.selected_speaker_id.clone();
+                c.selected_mic_id = self.draft.selected_mic_id.clone();
+                true
+            } else {
+                false
+            }
+        };
+        if sel_changed {
+            state.notify_audio_config_changed();
+        }
 
         ocam_group_box(
             ui,

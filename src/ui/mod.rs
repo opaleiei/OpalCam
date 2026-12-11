@@ -840,6 +840,7 @@ impl eframe::App for OpalCamApp {
                         "เลือกลำโพง / ไมโครโฟน และตั้งค่าเสียง",
                     ));
                     if sound_resp.clicked() {
+                        self.state.request_audio_refresh();
                         ui.memory_mut(|m| m.open_popup(sound_resp.id));
                     }
                     egui::popup_below_widget(
@@ -967,20 +968,40 @@ impl eframe::App for OpalCamApp {
                 ui.horizontal(|ui| {
                     let sys_peak = self.state.system_peak();
                     let mic_peak = self.state.mic_peak();
+                    let was_mic = cfg.record_mic_audio;
                     let mut audio_changed = false;
 
                     audio_changed |= ui
                         .checkbox(&mut cfg.record_system_audio, tr(th, "🔊 System", "🔊 เสียงระบบ"))
                         .changed();
-                    draw_vu_meter(ui, if cfg.record_system_audio { sys_peak } else { 0.0 }, 72.0);
+                    draw_vu_meter(
+                        ui,
+                        if cfg.record_system_audio {
+                            vu_meter_level(sys_peak, cfg.system_volume)
+                        } else {
+                            0.0
+                        },
+                        72.0,
+                    );
                     ui.add_space(6.0);
                     audio_changed |= ui
                         .checkbox(&mut cfg.record_mic_audio, tr(th, "🎤 Mic", "🎤 ไมค์"))
                         .changed();
-                    draw_vu_meter(ui, if cfg.record_mic_audio { mic_peak } else { 0.0 }, 72.0);
+                    draw_vu_meter(
+                        ui,
+                        if cfg.record_mic_audio {
+                            vu_meter_level(mic_peak, cfg.mic_volume)
+                        } else {
+                            0.0
+                        },
+                        72.0,
+                    );
 
                     if audio_changed {
                         self.mark_config_dirty(&cfg);
+                        if !was_mic && cfg.record_mic_audio {
+                            self.state.request_audio_refresh();
+                        }
                     }
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -1337,9 +1358,11 @@ fn render_sound_popup(
     th: bool,
 ) -> bool {
     let mut should_close = false;
-    let mut changed = false;
+    let mut save_now = false;
+    let mut dirty_live = false;
     let mut device_changed = false;
     let mics = state.mic_devices.lock().unwrap().clone();
+    let mic_peak = state.mic_peak();
 
     egui::Frame::new()
         .fill(Color32::from_rgb(240, 240, 240))
@@ -1353,7 +1376,7 @@ fn render_sound_popup(
             };
             if ocam_menu_item(ui, sys_lbl, None, true).clicked() {
                 cfg.record_system_audio = !cfg.record_system_audio;
-                changed = true;
+                save_now = true;
             }
             ui.separator();
 
@@ -1364,7 +1387,7 @@ fn render_sound_popup(
             };
             if ocam_menu_item(ui, no_mic_lbl, None, true).clicked() {
                 cfg.record_mic_audio = false;
-                changed = true;
+                save_now = true;
             }
 
             let auto_mic_lbl = if cfg.record_mic_audio && cfg.selected_mic_id.is_none() {
@@ -1375,7 +1398,20 @@ fn render_sound_popup(
             if ocam_menu_item(ui, auto_mic_lbl, None, true).clicked() {
                 cfg.record_mic_audio = true;
                 cfg.selected_mic_id = None;
-                changed = true;
+                save_now = true;
+                device_changed = true;
+            }
+
+            let def_mic_lbl =
+                if cfg.record_mic_audio && cfg.selected_mic_id.as_deref() == Some("default") {
+                    tr(th, "● Windows Default Microphone", "● ไมโครโฟนเริ่มต้นของ Windows")
+                } else {
+                    tr(th, "   Windows Default Microphone", "   ไมโครโฟนเริ่มต้นของ Windows")
+                };
+            if ocam_menu_item(ui, def_mic_lbl, None, true).clicked() {
+                cfg.record_mic_audio = true;
+                cfg.selected_mic_id = Some("default".to_string());
+                save_now = true;
                 device_changed = true;
             }
 
@@ -1385,10 +1421,36 @@ fn render_sound_popup(
                 if ocam_menu_item(ui, &lbl, None, true).clicked() {
                     cfg.record_mic_audio = true;
                     cfg.selected_mic_id = Some(d.id.clone());
-                    changed = true;
+                    save_now = true;
                     device_changed = true;
                 }
             }
+
+            ui.separator();
+            ui.horizontal(|ui| {
+                ui.add_space(6.0);
+                ui.label(RichText::new(tr(th, "🎤 Gain:", "🎤 เกนไมค์:")).size(11.5));
+                let resp = ui.add_sized(
+                    [92.0, 16.0],
+                    egui::Slider::new(&mut cfg.mic_volume, 0.0..=4.0).show_value(false),
+                );
+                if resp.changed() {
+                    dirty_live = true;
+                }
+                if resp.drag_stopped() {
+                    save_now = true;
+                }
+                ui.label(RichText::new(format!("{:.0}%", cfg.mic_volume * 100.0)).size(11.5));
+                draw_vu_meter(
+                    ui,
+                    if cfg.record_mic_audio {
+                        vu_meter_level(mic_peak, cfg.mic_volume)
+                    } else {
+                        0.0
+                    },
+                    42.0,
+                );
+            });
 
             ui.separator();
             if ocam_menu_item(ui, tr(th, "Sound Settings...", "ตั้งค่าเสียงเพิ่มเติม..."), Some(0), true).clicked() {
@@ -1397,9 +1459,11 @@ fn render_sound_popup(
             }
         });
 
-    if changed {
-        cfg.save();
+    if dirty_live || save_now {
         *state.config.lock().unwrap() = cfg.clone();
+    }
+    if save_now {
+        cfg.save();
     }
     if device_changed {
         state.notify_audio_config_changed();
@@ -1530,6 +1594,16 @@ fn render_resize_menu(ui: &mut egui::Ui, cfg: &mut AppConfig, state: &Arc<AppSta
     }
 }
 
+/// Perceptual dB VU meter mapping (`-48 dBFS .. 0 dBFS` -> `0.0 .. 1.0`) scaled by `volume` gain.
+pub(crate) fn vu_meter_level(raw_peak: f32, volume: f32) -> f32 {
+    let scaled = raw_peak.max(0.0) * volume.max(0.0);
+    if scaled <= 0.004 {
+        0.0
+    } else {
+        ((20.0 * scaled.log10() + 48.0) / 48.0).clamp(0.0, 1.0)
+    }
+}
+
 pub(crate) fn draw_vu_meter(ui: &mut egui::Ui, level: f32, width: f32) {
     let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 12.0), egui::Sense::hover());
     let painter = ui.painter();
@@ -1538,9 +1612,9 @@ pub(crate) fn draw_vu_meter(ui: &mut egui::Ui, level: f32, width: f32) {
     if filled_w > 1.0 {
         let mut fill_rect = rect;
         fill_rect.set_width(filled_w);
-        let col = if level > 0.85 {
+        let col = if level > 0.88 {
             Color32::from_rgb(225, 50, 50)
-        } else if level > 0.6 {
+        } else if level > 0.68 {
             Color32::from_rgb(235, 170, 20)
         } else {
             Color32::from_rgb(38, 196, 92)
@@ -1664,4 +1738,18 @@ pub(crate) fn egui_key_to_vk(key: egui::Key) -> Option<u32> {
         Delete => 0x2E,
         _ => return None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::vu_meter_level;
+
+    #[test]
+    fn vu_meter_level_scales_db_and_volume() {
+        assert_eq!(vu_meter_level(0.002, 1.0), 0.0);
+        let low_gain = vu_meter_level(0.02, 1.0);
+        let high_gain = vu_meter_level(0.02, 3.0);
+        assert!(low_gain > 0.2 && high_gain > low_gain);
+        assert!((vu_meter_level(1.0, 1.0) - 1.0).abs() < 1e-6);
+    }
 }

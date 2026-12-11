@@ -16,19 +16,20 @@ try {
     wix eula accept wix7 2>$null
     $uiExt = Join-Path $repoRoot "installer\.wixext\wixext7\WixToolset.UI.wixext.dll"
     if (-not (Test-Path $uiExt)) { throw "Missing $uiExt" }
-    wix build installer\OpalCam.wxs -arch x64 -ext $uiExt -o dist\OpalCam-1.0.7-x64.msi
+    wix build installer\OpalCam.wxs -arch x64 -ext $uiExt -o dist\OpalCam-1.0.8-x64.msi
     if ($LASTEXITCODE -ne 0) { throw "wix build failed" }
 
     Write-Host "[3/3] Copying MSI to project root..."
-    Copy-Item "dist\OpalCam-1.0.7-x64.msi" "OpalCam-1.0.7-x64.msi" -Force
-    Copy-Item "dist\OpalCam-1.0.7-x64.msi" "OpalCam-1.0.6-x64.msi" -Force
-    Copy-Item "dist\OpalCam-1.0.7-x64.msi" "OpalCam-1.0.5-x64.msi" -Force
-    Copy-Item "dist\OpalCam-1.0.7-x64.msi" "OpalCam-1.0.4-x64.msi" -Force
-    Copy-Item "dist\OpalCam-1.0.7-x64.msi" "OpalCam-1.0.3-x64.msi" -Force
-    Copy-Item "dist\OpalCam-1.0.7-x64.msi" "OpalCam-1.0.2-x64.msi" -Force
-    Copy-Item "dist\OpalCam-1.0.7-x64.msi" "OpalCam-1.0.1-x64.msi" -Force
-    Copy-Item "dist\OpalCam-1.0.7-x64.msi" "OpalCam-1.0.0-x64.msi" -Force
-    Get-Item "OpalCam-1.0.7-x64.msi" | Select-Object FullName, Length, LastWriteTime
+    Copy-Item "dist\OpalCam-1.0.8-x64.msi" "OpalCam-1.0.8-x64.msi" -Force
+    Copy-Item "dist\OpalCam-1.0.8-x64.msi" "OpalCam-1.0.7-x64.msi" -Force
+    Copy-Item "dist\OpalCam-1.0.8-x64.msi" "OpalCam-1.0.6-x64.msi" -Force
+    Copy-Item "dist\OpalCam-1.0.8-x64.msi" "OpalCam-1.0.5-x64.msi" -Force
+    Copy-Item "dist\OpalCam-1.0.8-x64.msi" "OpalCam-1.0.4-x64.msi" -Force
+    Copy-Item "dist\OpalCam-1.0.8-x64.msi" "OpalCam-1.0.3-x64.msi" -Force
+    Copy-Item "dist\OpalCam-1.0.8-x64.msi" "OpalCam-1.0.2-x64.msi" -Force
+    Copy-Item "dist\OpalCam-1.0.8-x64.msi" "OpalCam-1.0.1-x64.msi" -Force
+    Copy-Item "dist\OpalCam-1.0.8-x64.msi" "OpalCam-1.0.0-x64.msi" -Force
+    Get-Item "OpalCam-1.0.8-x64.msi" | Select-Object FullName, Length, LastWriteTime
 }
 finally {
     Pop-Location

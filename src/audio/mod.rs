@@ -158,7 +158,7 @@ impl AudioRingBuffers {
         }
 
         for &val in mixed.iter() {
-            let sample = (val.clamp(-1.0, 1.0) * 32767.0)
+            let sample = (soft_clip(val) * 32767.0)
                 .round()
                 .clamp(-32768.0, 32767.0) as i16;
             out_i16.push(sample);
@@ -286,6 +286,17 @@ unsafe fn parse_wave_format(fmt_ptr: *const WAVEFORMATEX) -> Option<ParsedWaveFm
 }
 
 #[inline]
+fn soft_clip(x: f32) -> f32 {
+    let ax = x.abs();
+    if ax <= 0.85 {
+        x
+    } else {
+        let compressed = 0.85 + 0.15 * ((ax - 0.85) / 0.15).tanh();
+        compressed.copysign(x)
+    }
+}
+
+#[inline]
 fn read_pcm_sample(raw: &[u8], off: usize, bits_per_sample: u16, is_float: bool) -> f32 {
     if is_float && bits_per_sample == 32 && off + 4 <= raw.len() {
         f32::from_le_bytes([raw[off], raw[off + 1], raw[off + 2], raw[off + 3]])
@@ -301,6 +312,38 @@ fn read_pcm_sample(raw: &[u8], off: usize, bits_per_sample: u16, is_float: bool)
     } else {
         0.0
     }
+}
+
+#[inline]
+fn decode_frame_stereo(
+    raw: &[u8],
+    base: usize,
+    ch: usize,
+    byte_per_ch: usize,
+    bits_per_sample: u16,
+    is_float: bool,
+) -> (f32, f32, f32) {
+    let s0 = read_pcm_sample(raw, base, bits_per_sample, is_float);
+    if ch <= 1 {
+        return (s0, s0, s0.abs());
+    }
+    let s1 = read_pcm_sample(raw, base + byte_per_ch, bits_per_sample, is_float);
+    if ch == 2 {
+        return (s0, s1, s0.abs().max(s1.abs()));
+    }
+    let mut l = s0;
+    let mut r = s1;
+    let mut peak = s0.abs().max(s1.abs());
+    for c in 2..ch {
+        let s = read_pcm_sample(raw, base + c * byte_per_ch, bits_per_sample, is_float);
+        peak = peak.max(s.abs());
+        if c % 2 == 0 {
+            l += s;
+        } else {
+            r += s;
+        }
+    }
+    (soft_clip(l), soft_clip(r), peak)
 }
 
 /// Computes only peak level `[0.0, 1.0]` without allocating or resampling (used while idle).
@@ -323,12 +366,9 @@ pub fn compute_packet_peak(
         if base + block_align > raw.len() {
             break;
         }
-        let l = read_pcm_sample(raw, base, bits_per_sample, is_float);
-        peak = peak.max(l.abs());
-        if ch >= 2 {
-            let r = read_pcm_sample(raw, base + byte_per_ch, bits_per_sample, is_float);
-            peak = peak.max(r.abs());
-        }
+        let (_, _, f_peak) =
+            decode_frame_stereo(raw, base, ch, byte_per_ch, bits_per_sample, is_float);
+        peak = peak.max(f_peak);
     }
     peak.clamp(0.0, 1.0)
 }
@@ -357,13 +397,9 @@ pub fn convert_and_resample_packet(
         if base + block_align > raw.len() {
             break;
         }
-        let l = read_pcm_sample(raw, base, bits_per_sample, is_float);
-        let r = if ch >= 2 {
-            read_pcm_sample(raw, base + byte_per_ch, bits_per_sample, is_float)
-        } else {
-            l
-        };
-        peak = peak.max(l.abs()).max(r.abs());
+        let (l, r, f_peak) =
+            decode_frame_stereo(raw, base, ch, byte_per_ch, bits_per_sample, is_float);
+        peak = peak.max(f_peak);
         stereo_src.push(l);
         stereo_src.push(r);
     }
@@ -630,6 +666,57 @@ fn run_endpoint_worker(
     }
 }
 
+unsafe fn init_autoconvert_48k_stereo(
+    audio_client: &IAudioClient,
+    base_flag: u32,
+) -> windows::core::Result<ParsedWaveFmt> {
+    let target_fmt = WAVEFORMATEX {
+        wFormatTag: 3, // WAVE_FORMAT_IEEE_FLOAT
+        nChannels: TARGET_CHANNELS,
+        nSamplesPerSec: TARGET_SAMPLE_RATE,
+        nAvgBytesPerSec: TARGET_SAMPLE_RATE * (TARGET_CHANNELS as u32) * 4,
+        nBlockAlign: TARGET_CHANNELS * 4,
+        wBitsPerSample: 32,
+        cbSize: 0,
+    };
+    let auto_flags =
+        base_flag | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
+    audio_client.Initialize(
+        AUDCLNT_SHAREMODE_SHARED,
+        auto_flags,
+        5_000_000,
+        0,
+        &target_fmt,
+        None,
+    )?;
+    Ok(ParsedWaveFmt {
+        sample_rate: TARGET_SAMPLE_RATE,
+        channels: TARGET_CHANNELS,
+        bits_per_sample: 32,
+        is_float: true,
+        block_align: (TARGET_CHANNELS * 4) as usize,
+    })
+}
+
+unsafe fn init_native_mix_format(
+    audio_client: &IAudioClient,
+    base_flag: u32,
+) -> windows::core::Result<ParsedWaveFmt> {
+    let mix_ptr = audio_client.GetMixFormat()?;
+    let parsed = parse_wave_format(mix_ptr);
+    let init_res = audio_client.Initialize(
+        AUDCLNT_SHAREMODE_SHARED,
+        base_flag,
+        5_000_000,
+        0,
+        mix_ptr,
+        None,
+    );
+    CoTaskMemFree(Some(mix_ptr as *const _));
+    init_res?;
+    parsed.ok_or_else(windows::core::Error::from_win32)
+}
+
 unsafe fn capture_endpoint_session(
     is_loopback: bool,
     device_id: &str,
@@ -651,69 +738,25 @@ unsafe fn capture_endpoint_session(
         0
     };
 
-    // Primary: request WASAPI hardware/software resampler to 48kHz stereo f32 directly
-    let target_fmt = WAVEFORMATEX {
-        wFormatTag: 3, // WAVE_FORMAT_IEEE_FLOAT
-        nChannels: TARGET_CHANNELS,
-        nSamplesPerSec: TARGET_SAMPLE_RATE,
-        nAvgBytesPerSec: TARGET_SAMPLE_RATE * (TARGET_CHANNELS as u32) * 4,
-        nBlockAlign: TARGET_CHANNELS * 4,
-        wBitsPerSample: 32,
-        cbSize: 0,
-    };
-
-    let auto_flags =
-        base_flag | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
-    let fmt = if audio_client
-        .Initialize(
-            AUDCLNT_SHAREMODE_SHARED,
-            auto_flags,
-            5_000_000,
-            0,
-            &target_fmt,
-            None,
-        )
-        .is_ok()
-    {
-        ParsedWaveFmt {
-            sample_rate: TARGET_SAMPLE_RATE,
-            channels: TARGET_CHANNELS,
-            bits_per_sample: 32,
-            is_float: true,
-            block_align: (TARGET_CHANNELS * 4) as usize,
-        }
+    // Capture microphones in native MixFormat first (preserves mono/4-ch arrays & Windows mic boost APO)
+    let fmt = if is_loopback {
+        init_autoconvert_48k_stereo(&audio_client, base_flag)
+            .or_else(|_| init_native_mix_format(&audio_client, base_flag))?
     } else {
-        // Fallback: native MixFormat + internal converter
-        let mix_ptr = audio_client.GetMixFormat()?;
-        let parsed = parse_wave_format(mix_ptr);
-        let init_res = audio_client.Initialize(
-            AUDCLNT_SHAREMODE_SHARED,
-            base_flag,
-            5_000_000,
-            0,
-            mix_ptr,
-            None,
-        );
-        CoTaskMemFree(Some(mix_ptr as *const _));
-        init_res?;
-        match parsed {
-            Some(f) => f,
-            None => return Err(windows::core::Error::from_win32()),
-        }
+        init_native_mix_format(&audio_client, base_flag)
+            .or_else(|_| init_autoconvert_48k_stereo(&audio_client, base_flag))?
     };
 
     let capture_client: IAudioCaptureClient = audio_client.GetService()?;
     audio_client.Start()?;
 
     let mut smooth_peak = 0.0f32;
+    let mut last_packet_at = Instant::now();
 
     while !worker_stop.load(Ordering::Relaxed) && !global_shutdown.load(Ordering::Relaxed) {
         std::thread::sleep(Duration::from_millis(12));
 
-        let mut packet_len = match capture_client.GetNextPacketSize() {
-            Ok(len) => len,
-            Err(_) => break,
-        };
+        let mut packet_len = capture_client.GetNextPacketSize()?;
 
         let mut got_packet = false;
         while packet_len > 0 {
@@ -721,12 +764,7 @@ unsafe fn capture_endpoint_session(
             let mut data_ptr: *mut u8 = std::ptr::null_mut();
             let mut num_frames = 0u32;
             let mut buf_flags = 0u32;
-            if capture_client
-                .GetBuffer(&mut data_ptr, &mut num_frames, &mut buf_flags, None, None)
-                .is_err()
-            {
-                break;
-            }
+            capture_client.GetBuffer(&mut data_ptr, &mut num_frames, &mut buf_flags, None, None)?;
 
             let is_silent = (buf_flags & (AUDCLNT_BUFFERFLAGS_SILENT.0 as u32)) != 0;
             let is_recording = state.status() == RecordingStatus::Recording;
@@ -772,14 +810,19 @@ unsafe fn capture_endpoint_session(
             }
 
             let _ = capture_client.ReleaseBuffer(num_frames);
-            packet_len = match capture_client.GetNextPacketSize() {
-                Ok(len) => len,
-                Err(_) => break,
-            };
+            packet_len = capture_client.GetNextPacketSize()?;
         }
 
-        if !got_packet {
+        if got_packet {
+            last_packet_at = Instant::now();
+        } else {
             smooth_peak *= 0.88;
+            // Re-open wedged mic/virtual-mic streams (e.g. sleep/wake or BT HFP profile switch)
+            if !is_loopback && last_packet_at.elapsed() >= Duration::from_millis(1500) {
+                return Err(windows::core::Error::from_hresult(windows::core::HRESULT(
+                    0x88890004u32 as i32,
+                )));
+            }
         }
         peak_bits.store(smooth_peak.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
     }
@@ -863,5 +906,39 @@ mod tests {
         assert_eq!(out.len(), 10);
         assert!(out[0] > 0 && out[1] < 0);
         assert!(out[2..].iter().all(|&s| s == 0));
+    }
+
+    #[test]
+    fn test_4ch_mic_array_folds_all_channels_and_computes_peak() {
+        // 4 channels f32 @ 48kHz: ch0=0, ch1=0, ch2=0.4, ch3=-0.25
+        let mut raw = Vec::new();
+        for _ in 0..4 {
+            raw.extend_from_slice(&0.0f32.to_le_bytes());
+            raw.extend_from_slice(&0.0f32.to_le_bytes());
+            raw.extend_from_slice(&0.4f32.to_le_bytes());
+            raw.extend_from_slice(&(-0.25f32).to_le_bytes());
+        }
+        let peak = compute_packet_peak(&raw, 4, 4, 32, true, 16);
+        assert!((peak - 0.4).abs() < 1e-5);
+        let (out, resamp_peak) = convert_and_resample_packet(&raw, 4, 48_000, 4, 32, true, 16);
+        assert_eq!(out.len(), 8);
+        assert!((resamp_peak - 0.4).abs() < 1e-5);
+        assert!((out[0] - 0.4).abs() < 1e-5);
+        assert!((out[1] - (-0.25)).abs() < 1e-5);
+    }
+
+    #[test]
+    fn test_high_mic_gain_400_percent_boosts_without_overflow() {
+        let rings = AudioRingBuffers::new();
+        // Quiet mic 0.05 boosted by 400% -> 0.20 (~6553 i16)
+        rings.push_endpoint_samples(false, "quiet_mic", &[0.05f32; 4]);
+        // Loud mic 0.6 boosted by 400% -> 2.4 -> soft-clipped cleanly below 32767
+        rings.push_endpoint_samples(false, "quiet_mic", &[0.6f32; 4]);
+
+        let mut out = Vec::new();
+        rings.drain_mixed_i16(4, false, 1.0, true, 4.0, &mut out);
+        assert_eq!(out.len(), 8);
+        assert!((out[0] - 6553).abs() <= 2);
+        assert!(out[4] > 31_000);
     }
 }

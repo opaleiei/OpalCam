@@ -3,7 +3,7 @@
 
   <Package Name="OpalCam Screen Recorder"
            Manufacturer="OpalCam Project"
-           Version="1.0.7.0"
+           Version="1.0.8.0"
            UpgradeCode="8F4E9A2C-5B71-4D3E-9C1A-6E2F8B4D1055"
            Scope="perUserOrMachine"
            Compressed="yes">
