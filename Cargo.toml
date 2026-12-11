@@ -1,6 +1,6 @@
 [package]
 name = "opalcam"
-version = "1.0.6"
+version = "1.0.7"
 edition = "2021"
 authors = ["OpalCam Contributors"]
 description = "Free, lightweight screen, window, GIF, and audio recorder for Windows"

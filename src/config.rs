@@ -102,16 +102,31 @@ impl CaptureRect {
     pub fn clamped_even(self) -> Self {
         self.aligned(ResolutionAlignment::Even2)
     }
+
+    pub fn primary_fullscreen(align: ResolutionAlignment) -> Self {
+        let monitors = crate::capture::gdi::enumerate_monitors();
+        if let Some(m) = monitors.into_iter().find(|m| m.width >= 160 && m.height >= 120) {
+            return Self {
+                x: m.x,
+                y: m.y,
+                width: m.width,
+                height: m.height,
+            }
+            .aligned(align);
+        }
+        Self {
+            x: 0,
+            y: 0,
+            width: 1920,
+            height: 1080,
+        }
+        .aligned(align)
+    }
 }
 
 impl Default for CaptureRect {
     fn default() -> Self {
-        Self {
-            x: 100,
-            y: 100,
-            width: 1280,
-            height: 720,
-        }
+        Self::primary_fullscreen(ResolutionAlignment::Width8Height4)
     }
 }
 
@@ -339,6 +354,7 @@ impl AppConfig {
         }
         let cfg = Self::default();
         let _ = fs::create_dir_all(&cfg.output_dir);
+        cfg.save();
         cfg
     }
 
@@ -528,5 +544,28 @@ mod tests {
         cfg.filename_template = FilenameTemplate::PrefixDateTimeMs;
         let p = cfg.preview_filename("mp4");
         assert!(p.starts_with("Record_") && p.ends_with(".mp4"));
+    }
+
+    #[test]
+    fn default_capture_rect_matches_primary_monitor_fullscreen() {
+        let expected = CaptureRect::primary_fullscreen(ResolutionAlignment::Width8Height4);
+        let cfg = AppConfig::default();
+        assert_eq!(cfg.capture_rect, expected);
+        assert_eq!(cfg.capture_rect.width % 8, 0);
+        assert_eq!(cfg.capture_rect.height % 4, 0);
+
+        let custom_json = r#"{
+            "capture_rect": { "x": 120, "y": 80, "width": 800, "height": 600 }
+        }"#;
+        let loaded: AppConfig = serde_json::from_str(custom_json).expect("deserialize custom rect");
+        assert_eq!(
+            loaded.capture_rect,
+            CaptureRect {
+                x: 120,
+                y: 80,
+                width: 800,
+                height: 600,
+            }
+        );
     }
 }

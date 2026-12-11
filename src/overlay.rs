@@ -25,8 +25,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GWL_EXSTYLE, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCAPTION, HTLEFT, HTRIGHT, HTTOP,
     HTTOPLEFT, HTTOPRIGHT, HTTRANSPARENT, LWA_COLORKEY, MINMAXINFO, MSG, SWP_NOACTIVATE,
     SWP_NOZORDER, SW_HIDE, SW_SHOWNOACTIVATE, WDA_EXCLUDEFROMCAPTURE, WM_APP, WM_DESTROY,
-    WM_ERASEBKGND, WM_GETMINMAXINFO, WM_HOTKEY, WM_NCHITTEST, WM_PAINT, WM_SIZING,
-    WM_WINDOWPOSCHANGED, WNDCLASSW, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    WM_ERASEBKGND, WM_EXITSIZEMOVE, WM_GETMINMAXINFO, WM_HOTKEY, WM_NCHITTEST, WM_PAINT,
+    WM_SIZING, WM_WINDOWPOSCHANGED, WNDCLASSW, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
     WS_EX_TRANSPARENT, WS_POPUP,
 };
 
@@ -281,6 +281,11 @@ unsafe extern "system" fn overlay_wnd_proc(
             let mmi = &mut *(lparam.0 as *mut MINMAXINFO);
             mmi.ptMinTrackSize.x = 160 + FRAME_MARGIN * 2;
             mmi.ptMinTrackSize.y = 120 + TOP_BAR_HEIGHT + FRAME_MARGIN;
+            // Prevent Win32 default max track clamping when framing the full primary monitor
+            mmi.ptMaxTrackSize.x = 32_768;
+            mmi.ptMaxTrackSize.y = 32_768;
+            mmi.ptMaxSize.x = 32_768;
+            mmi.ptMaxSize.y = 32_768;
             LRESULT(0)
         }
         WM_SIZING => {
@@ -329,6 +334,14 @@ unsafe extern "system" fn overlay_wnd_proc(
                 let _ = InvalidateRect(hwnd, None, false);
             }
             DefWindowProcW(hwnd, msg, wparam, lparam)
+        }
+        WM_EXITSIZEMOVE => {
+            if let Some(state) = OVERLAY_STATE.get() {
+                if let Ok(cfg) = state.config.lock() {
+                    cfg.save();
+                }
+            }
+            LRESULT(0)
         }
         WM_NCHITTEST => {
             let Some(state) = OVERLAY_STATE.get() else {

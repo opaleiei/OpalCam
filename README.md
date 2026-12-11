@@ -3,7 +3,7 @@
 OpalCam is a 100% free, open-source (MIT-licensed) Windows screen, window, GIF, and audio recorder written in Rust, inspired by oCam — with zero ads, zero forced watermarks, and zero recording time limits, 100% vibe coded Using Google Antigravity.
 
 ## Download
-- **[OpalCam-1.0.6-x64.msi](https://github.com/opaleiei/OpalCam/releases/latest)** — Windows 10/11 (x64) MSI installer
+- **[OpalCam-1.0.7-x64.msi](https://github.com/opaleiei/OpalCam/releases/latest)** — Windows 10/11 (x64) MSI installer
 
 ## Features
 - **Screen Region Recording** with an interactive floating Green/Red/Amber target frame (`F4` to toggle)

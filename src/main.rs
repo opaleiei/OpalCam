@@ -81,19 +81,22 @@ fn main() {
 
     let monitors = enumerate_monitors();
     if let Some(primary) = monitors.first() {
-        let rect_out_of_bounds = cfg.capture_rect.x < primary.x - 100
-            || cfg.capture_rect.y < primary.y - 100
-            || cfg.capture_rect.width > primary.width
-            || cfg.capture_rect.height > primary.height;
-        if rect_out_of_bounds {
-            let cw = 1280u32.min((primary.width & !1).max(160));
-            let ch = 720u32.min((primary.height & !1).max(120));
+        let fits_any_monitor = monitors.iter().any(|m| {
+            cfg.capture_rect.x >= m.x - 100
+                && cfg.capture_rect.y >= m.y - 100
+                && cfg.capture_rect.x + cfg.capture_rect.width as i32 <= m.x + m.width as i32 + 100
+                && cfg.capture_rect.y + cfg.capture_rect.height as i32 <= m.y + m.height as i32 + 100
+                && cfg.capture_rect.width <= m.width
+                && cfg.capture_rect.height <= m.height
+        });
+        if !fits_any_monitor {
             cfg.capture_rect = CaptureRect {
-                x: primary.x + ((primary.width as i32 - cw as i32) / 2).max(0),
-                y: primary.y + ((primary.height as i32 - ch as i32) / 2).max(0),
-                width: cw,
-                height: ch,
-            };
+                x: primary.x,
+                y: primary.y,
+                width: primary.width,
+                height: primary.height,
+            }
+            .aligned(cfg.resolution_alignment);
         }
     }
 
