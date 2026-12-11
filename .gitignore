@@ -1,0 +1,6 @@
+/target/
+/dist/
+/*.msi
+/*.pdb
+/.agents/
+/installer/.wixext/

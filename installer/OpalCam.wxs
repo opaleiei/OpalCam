@@ -1,0 +1,97 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+
+  <Package Name="OpalCam Screen Recorder"
+           Manufacturer="OpalCam Project"
+           Version="1.0.6.0"
+           UpgradeCode="8F4E9A2C-5B71-4D3E-9C1A-6E2F8B4D1055"
+           Scope="perUserOrMachine"
+           Compressed="yes">
+
+    <MajorUpgrade DowngradeErrorMessage="A newer version of [ProductName] is already installed."
+                  AllowSameVersionUpgrades="yes" />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+
+    <Icon Id="OpalCamIcon" SourceFile="assets\opalcam.ico" />
+    <Property Id="ARPPRODUCTICON" Value="OpalCamIcon" />
+    <Property Id="ARPCOMMENTS" Value="Free Screen, Window, GIF &amp; Audio Recorder for Windows" />
+
+    <WixVariable Id="WixUILicenseRtf" Value="installer\License.rtf" />
+    <WixVariable Id="WixUIBannerBmp" Value="assets\banner.bmp" />
+    <WixVariable Id="WixUIDialogBmp" Value="assets\dialog.bmp" />
+
+    <StandardDirectory Id="ProgramFiles6432Folder">
+      <Directory Id="APPLICATIONFOLDER" Name="OpalCam" />
+    </StandardDirectory>
+
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="ApplicationProgramsFolder" Name="OpalCam" />
+    </StandardDirectory>
+
+    <StandardDirectory Id="DesktopFolder" />
+
+    <ComponentGroup Id="AppFiles" Directory="APPLICATIONFOLDER">
+      <Component Id="OpalCamExe" Guid="1E6F3A90-42C1-4B8A-8D11-9B5A7120E101">
+        <File Id="OpalCamExecutable" Source="target\release\opalcam.exe" />
+        <RegistryValue Root="HKCU"
+                       Key="Software\OpalCam"
+                       Name="InstalledExe"
+                       Type="integer"
+                       Value="1"
+                       KeyPath="yes" />
+      </Component>
+      <Component Id="OpalCamDocs" Guid="1E6F3A90-42C1-4B8A-8D11-9B5A7120E102">
+        <File Id="LicenseFile" Source="LICENSE" />
+        <File Id="ReadmeFile" Source="README.md" />
+        <RegistryValue Root="HKCU"
+                       Key="Software\OpalCam"
+                       Name="InstalledDocs"
+                       Type="integer"
+                       Value="1"
+                       KeyPath="yes" />
+      </Component>
+    </ComponentGroup>
+
+    <ComponentGroup Id="Shortcuts" Directory="ApplicationProgramsFolder">
+      <Component Id="StartMenuShortcutComp" Guid="1E6F3A90-42C1-4B8A-8D11-9B5A7120E103">
+        <Shortcut Id="ApplicationStartMenuShortcut"
+                  Name="OpalCam Screen Recorder"
+                  Description="Free Screen, Window, GIF &amp; Audio Recorder"
+                  Target="[APPLICATIONFOLDER]opalcam.exe"
+                  WorkingDirectory="APPLICATIONFOLDER"
+                  Icon="OpalCamIcon" />
+        <RemoveFolder Id="CleanUpStartMenuFolder" Directory="ApplicationProgramsFolder" On="uninstall" />
+        <RegistryValue Root="HKCU"
+                       Key="Software\OpalCam"
+                       Name="StartMenuShortcut"
+                       Type="integer"
+                       Value="1"
+                       KeyPath="yes" />
+      </Component>
+      <Component Id="DesktopShortcutComp" Directory="DesktopFolder" Guid="1E6F3A90-42C1-4B8A-8D11-9B5A7120E104">
+        <Shortcut Id="ApplicationDesktopShortcut"
+                  Name="OpalCam Screen Recorder"
+                  Description="Free Screen, Window, GIF &amp; Audio Recorder"
+                  Target="[APPLICATIONFOLDER]opalcam.exe"
+                  WorkingDirectory="APPLICATIONFOLDER"
+                  Icon="OpalCamIcon" />
+        <RegistryValue Root="HKCU"
+                       Key="Software\OpalCam"
+                       Name="DesktopShortcut"
+                       Type="integer"
+                       Value="1"
+                       KeyPath="yes" />
+      </Component>
+    </ComponentGroup>
+
+    <Feature Id="MainApplication" Title="OpalCam Screen Recorder" Level="1" AllowAbsent="no">
+      <ComponentGroupRef Id="AppFiles" />
+      <ComponentGroupRef Id="Shortcuts" />
+    </Feature>
+
+    <Property Id="ApplicationFolderName" Value="OpalCam" />
+    <Property Id="WixAppFolder" Value="WixPerUserFolder" />
+    <UIRef Id="WixUI_ErrorProgressText" />
+    <ui:WixUI Id="WixUI_Advanced" />
+  </Package>
+</Wix>
